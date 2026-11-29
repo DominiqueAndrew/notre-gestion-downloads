@@ -108,10 +108,22 @@ jobs:
           if (-not $application) { throw 'Le programme exécutable attendu est absent après installation.' }
           $info = (Get-Item -LiteralPath $application.FullName).VersionInfo
           if ($info.ProductVersion -notmatch '^0\.3\.0') { throw "Version installée inattendue : $($info.ProductVersion)." }
+          $stream = [System.IO.File]::OpenRead($application.FullName)
+          $reader = [System.IO.BinaryReader]::new($stream)
+          try {
+            $stream.Position = 0x3c
+            $peOffset = $reader.ReadInt32()
+            if ($peOffset -lt 0 -or $peOffset + 6 -gt $stream.Length) { throw 'En-tête PE invalide dans l’application installée.' }
+            $stream.Position = $peOffset
+            if ($reader.ReadUInt32() -ne 0x00004550) { throw 'Signature PE invalide dans l’application installée.' }
+            $machine = $reader.ReadUInt16()
+          } finally { $reader.Dispose() }
+          if ($machine -ne 0x8664) { throw ("L’application installée n’est pas x64 : machine PE 0x{0:X4}." -f $machine) }
           $signature = Get-AuthenticodeSignature -LiteralPath $application.FullName
           $appRecord = [pscustomobject]@{
             file = Split-Path -Leaf $application.FullName
             version = $info.ProductVersion
+            architecture = 'x64 (PE 0x8664)'
             sha256 = (Get-FileHash -LiteralPath $application.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
             authenticode = [string]$signature.Status
             statusMessage = $signature.StatusMessage
@@ -126,7 +138,7 @@ jobs:
           if ($signature.Status -notin @('NotSigned','Valid')) { throw "État Authenticode de l’application inattendu : $($signature.Status) — $($signature.StatusMessage)" }
           "APP_EXE=$($application.FullName)" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
           Write-Host "Installé : $($application.FullName)"
-          Write-Host "Version : $($info.ProductVersion)"
+          Write-Host "Version : $($info.ProductVersion) · architecture x64 (PE 0x8664)"
 
       - name: Installer la dépendance figée de l’outil de test
         run: npm ci --ignore-scripts --no-audit --no-fund
@@ -156,7 +168,7 @@ jobs:
             "## Windows et signature du candidat" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Encoding utf8 -Append
             "- $($attestation.os.name) $($attestation.os.version), build $($attestation.os.build), $($attestation.os.architecture); CPU code $($attestation.os.processorArchitecture); runner $($attestation.os.runnerArchitecture)" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Encoding utf8 -Append
             "- Installateur $($attestation.installer.file) — Authenticode $($attestation.installer.authenticode); SHA-256 $($attestation.installer.sha256)" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Encoding utf8 -Append
-            if ($attestation.installedApplication) { "- $($attestation.installedApplication.file), version $($attestation.installedApplication.version) — Authenticode $($attestation.installedApplication.authenticode); SHA-256 $($attestation.installedApplication.sha256)" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Encoding utf8 -Append }
+            if ($attestation.installedApplication) { "- $($attestation.installedApplication.file), version $($attestation.installedApplication.version), $($attestation.installedApplication.architecture) — Authenticode $($attestation.installedApplication.authenticode); SHA-256 $($attestation.installedApplication.sha256)" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Encoding utf8 -Append }
           }
           $result = Join-Path $PWD 'evidence/result.json'
           if (Test-Path -LiteralPath $result) {
