@@ -1,13 +1,23 @@
-# Vérification Windows de Notre gestion
+# Notre gestion — téléchargement Windows
 
-Ce dépôt public contient l’outil qui installe et exerce un candidat Windows avec des informations inventées. Il ne contient aucun dossier, règlement, nom de client, compte Cloudflare ou secret familial.
+**Télécharger la dernière version publiée :** [ouvrir la page officielle des versions](https://github.com/DominiqueAndrew/notre-gestion-downloads/releases/latest).
 
-Le candidat ne devient publiquement téléchargeable qu’après sa vérification et sa publication comme version définitive. Les versions en vérification sont des brouillons, et leurs fichiers restent inaccessibles au téléchargement public ordinaire.
+Cette page affiche toujours la version la plus récente. Si elle n’affiche pas encore de téléchargement, la version Windows n’est pas publiée.
 
-La vérification emploie l’ordinateur Windows x64 standard hébergé par GitHub. GitHub indique que les ordinateurs standards sont gratuits et sans limite d’usage dans les dépôts publics. Les étapes publient un compte rendu textuel dans le journal et ne sauvegardent pas de fichiers d’essai, de cache ou d’artefact sur GitHub.
+## Premier essai sur le HP
 
-Avant chaque vérification, un responsable crée un brouillon GitHub Releases avec le fichier exact `Notre-gestion-0.3.0-Windows-x64.exe` et un tag `v0.3.0`. Il démarre manuellement le workflow **Essai du programme Windows**, qui exige également son SHA-256. Le workflow refuse toute version ou nom de fichier inattendu.
+1. Appuyez sur **Windows + R**, tapez `winver`, puis Entrée. Cette version demande Windows 10 ou plus récent. Pour vérifier l’ordinateur, ouvrez **Paramètres → Système → Informations système** et cherchez **Type du système**. Il faut un système 64 bits et un processeur x64.
+2. Téléchargez le fichier Windows `.exe` depuis la page officielle ci-dessus et ouvrez-le. L’installateur est configuré pour votre compte Windows, pas pour tous les comptes de l’ordinateur.
+3. L’application n’a pas encore de signature d’éditeur reconnue. Windows peut afficher « éditeur inconnu ». Ne désactivez ni SmartScreen ni l’antivirus. Si Windows bloque le fichier ou si vous avez un doute, arrêtez-vous et demandez à Dominique de vérifier le téléchargement.
+4. À l’ouverture, choisissez **« Essayer dans un espace de test séparé »**. Créez une phrase secrète d’essai d’au moins 12 caractères, puis utilisez uniquement des noms, séjours, paiements et dépenses fictifs. Regina Home et Marc Arthur ont leurs propres tableaux.
+5. Dans **Vos sauvegardes**, créez une sauvegarde chiffrée sur une clé USB et gardez sa phrase secrète ailleurs que sur la clé. Pour essayer sa restauration, restez dans l’espace de test et choisissez cette sauvegarde ici. Ne changez pas vers votre espace réel pour restaurer. Avant sa publication, chaque version est aussi essayée sous Windows avec une restauration dans un profil vide isolé.
 
-L’essai installe le fichier sur le Windows virtuel, empêche les connexions Internet de l’application, crée des données fictives dans un profil isolé, vérifie les deux tableaux séparés, les montants, les rappels, les rapports et une sauvegarde restaurée dans un second profil. Il conserve des captures des tableaux et un résumé sans données réelles. Il vérifie aussi le nom, la somme SHA-256 et le lancement du programme Windows.
+Le premier essai fonctionne sans Internet. Les comptes distants de lecture seule ne sont pas encore configurés; cette page ne donne accès à aucun dossier d’entreprise.
 
-Ce résultat porte sur le Windows virtuel essayé, pas sur l’ordinateur HP de la gestionnaire.
+## Fichiers Excel
+
+Dans **Votre espace**, téléchargez le modèle Excel de la bonne entreprise et remplissez-le sans modifier les noms des onglets ou colonnes. Les anciens classeurs `.xls` et les feuilles personnalisées ne sont pas importés automatiquement. L’application montre un aperçu et les problèmes à corriger avant tout enregistrement.
+
+## À propos du test Windows
+
+Chaque candidat est installé sur un ordinateur Windows x64 hébergé par GitHub, puis testé hors ligne avec des données fictives. Le test vérifie les deux entreprises, les saisies, les rappels, les rapports, les exports, la sauvegarde et sa restauration. Il ne vérifie pas le HP de votre mère. Aucun dossier d’entreprise ou fichier d’essai n’est ajouté aux téléchargements publics.
