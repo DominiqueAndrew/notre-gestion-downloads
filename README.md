@@ -1,6 +1,6 @@
 # Notre gestion — téléchargement Windows
 
-**Télécharger la dernière version publiée :** [ouvrir la page officielle des versions](https://github.com/DominiqueAndrew/notre-gestion-downloads/releases/latest).
+**Télécharger Notre gestion 0.3.0 :** [ouvrir la page officielle des versions](https://github.com/DominiqueAndrew/notre-gestion-downloads/releases/latest). Elle contient le programme et son fichier de vérification SHA-256.
 
 Cette page affiche toujours la version la plus récente. Si elle n’affiche pas encore de téléchargement, la version Windows n’est pas publiée.
 
