@@ -4,7 +4,7 @@ Ce dépôt public contient l’outil qui installe et exerce un candidat Windows 
 
 Le candidat ne devient publiquement téléchargeable qu’après sa vérification et sa publication comme version définitive. Les versions en vérification sont des brouillons, et leurs fichiers restent inaccessibles au téléchargement public ordinaire.
 
-La vérification emploie l’ordinateur Windows x64 standard hébergé par GitHub. GitHub indique que les ordinateurs standards sont gratuits et sans limite d’usage dans les dépôts publics. Les fichiers de test de quelques mégaoctets ne sont retenus que sept jours.
+La vérification emploie l’ordinateur Windows x64 standard hébergé par GitHub. GitHub indique que les ordinateurs standards sont gratuits et sans limite d’usage dans les dépôts publics. Les étapes publient un compte rendu textuel dans le journal et ne sauvegardent pas de fichiers d’essai, de cache ou d’artefact sur GitHub.
 
 Avant chaque vérification, un responsable crée un brouillon GitHub Releases avec le fichier exact `Notre-gestion-0.3.0-Windows-x64.exe` et un tag `v0.3.0`. Il démarre manuellement le workflow **Essai du programme Windows**, qui exige également son SHA-256. Le workflow refuse toute version ou nom de fichier inattendu.
 

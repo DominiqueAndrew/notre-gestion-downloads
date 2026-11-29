@@ -36,7 +36,6 @@ jobs:
         uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 22
-          cache: npm
 
       - name: Télécharger le seul brouillon .3.0 accepté et contrôler son SHA-256
         shell: pwsh
@@ -93,13 +92,18 @@ jobs:
         env:
           EVIDENCE_DIR: evidence
 
-      - name: Conserver les captures et le résumé sept jours
-        if: always() && hashFiles('evidence/**') != ''
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        with:
-          name: windows-v0.3.0-candidat-${{ github.run_id }}
-          path: evidence/
-          retention-days: 7
+      - name: Afficher le résultat reproductible de l’essai
+        if: always()
+        shell: pwsh
+        run: |
+          $result = Join-Path $PWD 'evidence/result.json'
+          if (Test-Path -LiteralPath $result) {
+            $summary = Get-Content -Raw -LiteralPath $result | ConvertFrom-Json
+            "## Résultat du scénario Windows fictif" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Encoding utf8 -Append
+            "- Version $($summary.runtime.version), Windows $($summary.os), Electron $($summary.runtime.electron)" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Encoding utf8 -Append
+            "- Profil fictif du $($summary.day). $($summary.records.orders) réservation, $($summary.records.entries) écritures et $($summary.records.reports) relevé." | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Encoding utf8 -Append
+            foreach ($item in $summary.log) { "- $item" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Encoding utf8 -Append }
+          }
 
       - name: Retirer la règle temporaire du pare-feu
         if: always()

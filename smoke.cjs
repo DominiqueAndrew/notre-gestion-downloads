@@ -10,6 +10,7 @@ const evidence = process.env.EVIDENCE_DIR || path.join(root, 'evidence');
 fs.mkdirSync(evidence, { recursive: true });
 const password = 'Phrase fictive de verification';
 const backupFile = path.join(root, 'essai.ngbackup');
+const outputFile = file => path.join(root, file);
 const day = new Intl.DateTimeFormat('en-CA', { timeZone: 'Africa/Douala', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
 const previousDay = new Date(Date.parse(day) - 86400000).toISOString().slice(0, 10);
 const log = [];
@@ -18,7 +19,16 @@ const mark = item => { log.push(item); console.log(item); };
 const form = () => page.locator('main form');
 const field = (name, value) => form().locator('[name="' + name + '"]').fill(value);
 const clickRoute = route => page.locator('main [data-route="' + route + '"]').first().click();
-const nav = route => page.locator('nav [data-route="' + route + '"]').click();
+async function nav(route) {
+  const item = page.locator('nav [data-route="' + route + '"]');
+  if (await item.count()) return item.click();
+  await page.evaluate(value => { location.hash = encodeURI(value); }, route);
+}
+async function switchBusiness(business) {
+  const selector = page.locator('.business-pick [data-action="business:' + business + '"]').first();
+  if (await selector.count()) return selector.click();
+  await nav(business === 'beauty' ? 'beauty-list' : 'regina:lodging');
+}
 const heading = name => page.getByRole('heading', { name, exact: true, level: 1 }).waitFor();
 const snap = async () => (await page.evaluate(() => window.gestion.call('snapshot'))).value;
 async function start(profile) {
@@ -62,6 +72,17 @@ async function geometry(business) {
     if (width === 1366) await page.screenshot({ path: path.join(evidence, business + '.png') });
   }
 }
+async function savePath(file) {
+  await app.evaluate(({ dialog }, selectedPath) => {
+    dialog.showSaveDialog = async () => ({ canceled: false, filePath: selectedPath });
+  }, file);
+}
+async function exportFile(action, file) {
+  await savePath(file);
+  await page.locator('[data-action="' + action + '"]').click({ noWaitAfter: true });
+  for (let attempt = 0; attempt < 20 && !fs.existsSync(file); attempt++) await page.waitForTimeout(100);
+  assert.ok(fs.existsSync(file), action + ' created a native output file');
+}
 async function fileDialog(operation) {
   // Substitute only the OS path selection. The application performs encryption, disk I/O, preview and restore.
   await nav('backup');
@@ -93,6 +114,7 @@ async function run() {
   const runtime = await start('origin');
   await unlock(true);
   assert.equal((await snap()).orders.length, 0);
+  await switchBusiness('regina');
   await clickRoute('regina:lodging');
   await page.locator('main [data-route^="stay:"]').first().click();
   for (const [key, value] of Object.entries({ reference:'Séjour FICTIF A', total:'123000', start:previousDay, end:day, paid:'23000', paymentDate:day })) await field(key,value);
@@ -118,17 +140,28 @@ async function run() {
   snapshot = await snap();
   assert.ok(snapshot.checks.some(c => c.purpose === 'balance' && c.status === 'todo'));
   mark('Reservation, arrival, two payments, expense, departure and outstanding-balance reminder passed.');
-  await nav('beauty-list'); await heading('Marc Arthur'); await clickRoute('beauty');
+  await switchBusiness('beauty'); await heading('Marc Arthur'); await clickRoute('beauty');
   await field('day', day); await field('reference','Journal FICTIF B'); await field('revenue','61000'); await field('receipts','48000');
   await commit(); await nav('today'); await heading('Marc Arthur');
   await metric('Chiffre d’affaires communiqué',61000); await metric('Encaissements enregistrés',48000);
   assert.equal((await page.locator('.metric').filter({ hasText:'Dépenses payées connues' }).locator('.amount').innerText()), 'À compléter');
   assert.ok(!(await page.locator('main').innerText()).includes('Séjour FICTIF A'));
   await geometry('marc-arthur');
-  await nav('reports'); assert.ok((await page.locator('main').innerText()).includes('Historique insuffisant'));
-  await nav('regina:lodging'); await heading('Regina Home'); await metric('Encaissements enregistrés',40000); await metric('Reste dû connu',83000);
+  await nav('reports');
+  await page.getByText('Historique insuffisant', { exact: true }).waitFor();
+  await exportFile('export-csv', outputFile('rapport-marc-arthur.csv'));
+  const beautyCsv = fs.readFileSync(outputFile('rapport-marc-arthur.csv'), 'utf8');
+  assert.ok(beautyCsv.startsWith('\uFEFF') && beautyCsv.includes('"beauty"') && beautyCsv.includes('Journal FICTIF B'));
+  await nav('regina:lodging'); await switchBusiness('regina'); await heading('Regina Home'); await metric('Encaissements enregistrés',40000); await metric('Reste dû connu',83000);
   assert.ok(!(await page.locator('main').innerText()).includes('Journal FICTIF B'));
-  mark('Distinct dashboards, known 61,000 revenue versus 48,000 receipts, missing expense, reports and layouts passed.');
+  await nav('reports');
+  await exportFile('export-csv', outputFile('rapport-regina.csv'));
+  const reginaCsv = fs.readFileSync(outputFile('rapport-regina.csv'), 'utf8');
+  assert.ok(reginaCsv.startsWith('\uFEFF') && reginaCsv.includes('Séjour FICTIF A') && !reginaCsv.includes('Journal FICTIF B'));
+  await exportFile('export-pdf', outputFile('rapport-regina.pdf'));
+  assert.ok(fs.readFileSync(outputFile('rapport-regina.pdf')).subarray(0, 4).toString() === '%PDF');
+  await nav('today');
+  mark('Distinct dashboards, known 61,000 revenue versus 48,000 receipts, missing expense, period reports, separated CSV exports, PDF export and layouts passed.');
   const before = await snap();
   await fileDialog('backup-create');
   await page.waitForFunction(() => !document.querySelector('#details').open);
