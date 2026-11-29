@@ -89,6 +89,26 @@ async function run() {
   state=await snap(); assert.equal(state.staffRecords.length,1); assert.equal(state.entries.find(e=>e.reference==='Entretien tapis essai').workforceId,state.staffRecords[0].id);
   await route('staff'); await photograph('personnel'); mark('Two gym staff at 30,000 each monthly; 60,000 expected, separate from a single 3,500 maintenance payment.');
   await hotelRecap();
+  const previousMonthDay=shift(-40), previousMonth=previousMonthDay.slice(0,7), currentMonth=date.slice(0,7);
+  await route('daily-recap');
+  await fill({day:previousMonthDay,source:'Réception fictive',reference:'Relevé mois précédent fictif',receipts:'25000'});
+  await save();
+  await route('reports');
+  await page.locator('[data-report-first]').fill(previousMonth); await page.locator('[data-report-second]').fill(currentMonth);
+  await page.locator('[data-reports-compare]').click({noWaitAfter:true});
+  const chart=await page.locator('.reports-chart-row').evaluateAll(rows=>rows.map(row=>({
+    month:row.querySelector(':scope > span')?.textContent?.trim(),
+    track:row.querySelector('.reports-bar-track')?.getBoundingClientRect().width||0,
+    bar:row.querySelector('.reports-bar-track svg rect')?.getBoundingClientRect().width||0,
+    value:row.querySelector(':scope > strong')?.textContent?.trim()||''
+  })));
+  const previousBar=chart.find(row=>row.month===previousMonth), currentBar=chart.find(row=>row.month===currentMonth);
+  assert.ok(previousBar&&previousBar.track>0,`missing prior month ${previousMonth}`);
+  assert.ok(currentBar&&currentBar.track>0,`missing current month ${currentMonth}`);
+  assert.ok(Math.abs(previousBar.bar/previousBar.track-0.5)<0.02,`prior-month chart ratio ${previousBar.bar/previousBar.track}`);
+  assert.ok(Math.abs(currentBar.bar/currentBar.track-1)<0.02,`current-month chart ratio ${currentBar.bar/currentBar.track}`);
+  await photograph('comparaison-mensuelle');
+  mark(`Monthly receipt chart sized ${previousMonth} at ${(previousBar.bar/previousBar.track).toFixed(2)} for 25,000 and ${currentMonth} at ${(currentBar.bar/currentBar.track).toFixed(2)} for 50,000.`);
   await action('business:beauty'); await route('staff'); assert.doesNotMatch(await page.locator('main').innerText(),/Équipe gym essai/);
   await route('today'); await route('beauty'); await fill({day:date,reference:'Recap institut essai',revenue:'61000',receipts:'48000'}); await save();
   await route('settings');
