@@ -72,9 +72,21 @@ async function metric(label, expected) {
 async function geometry(business) {
   for (const [width, height] of [[1024,768],[1366,768],[1920,1080]]) {
     await app.evaluate(({ BrowserWindow }, size) => BrowserWindow.getAllWindows()[0].setContentSize(...size), [width,height]);
-    const bounds = await page.evaluate(() => ({ client: document.documentElement.clientWidth, scroll: document.documentElement.scrollWidth }));
+    await page.waitForFunction(expected => window.innerWidth === expected, width);
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    const bounds = await page.evaluate(() => ({
+      innerWidth: window.innerWidth,
+      innerHeight: window.innerHeight,
+      client: document.documentElement.clientWidth,
+      scroll: document.documentElement.scrollWidth
+    }));
+    assert.equal(bounds.innerWidth, width, `viewport resize did not settle: ${JSON.stringify(bounds)}`);
     assert.ok(bounds.scroll <= bounds.client + 1, JSON.stringify(bounds));
-    if (width === 1366) await page.screenshot({ path: path.join(evidence, business + '.png') });
+    mark(`Layout ${business}: requested ${width}x${height}, actual viewport ${bounds.innerWidth}x${bounds.innerHeight}, client ${bounds.client}, document scroll ${bounds.scroll}.`);
+    if (width === 1366) await page.screenshot({
+      path: path.join(evidence, business + '.png'),
+      clip: { x: 0, y: 0, width: bounds.innerWidth, height: bounds.innerHeight }
+    });
   }
 }
 async function savePath(file) {
