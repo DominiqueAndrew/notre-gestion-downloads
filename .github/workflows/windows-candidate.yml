@@ -56,7 +56,7 @@ jobs:
           $destination = Join-Path $env:RUNNER_TEMP 'candidate'
           New-Item -ItemType Directory -Path $destination | Out-Null
           gh release download $env:RELEASE_TAG --repo $repository --pattern $env:INSTALLER_NAME --dir $destination
-          if ($LASTEXITCODE -ne 0) { throw 'GitHub n’a pas fourni le programme du brouillon.' }
+          if ($LASTEXITCODE -ne 0) { throw "GitHub n’a pas fourni le programme du brouillon." }
           $installer = Join-Path $destination $env:INSTALLER_NAME
           $actualSha256 = (Get-FileHash -LiteralPath $installer -Algorithm SHA256).Hash.ToLowerInvariant()
           if ($actualSha256 -ne $env:EXPECTED_SHA256.ToLowerInvariant()) { throw "Le SHA-256 $actualSha256 ne correspond pas à la somme attendue." }
@@ -113,9 +113,9 @@ jobs:
           try {
             $stream.Position = 0x3c
             $peOffset = $reader.ReadInt32()
-            if ($peOffset -lt 0 -or $peOffset + 6 -gt $stream.Length) { throw 'En-tête PE invalide dans l’application installée.' }
+            if ($peOffset -lt 0 -or $peOffset + 6 -gt $stream.Length) { throw "En-tête PE invalide dans l’application installée." }
             $stream.Position = $peOffset
-            if ($reader.ReadUInt32() -ne 0x00004550) { throw 'Signature PE invalide dans l’application installée.' }
+            if ($reader.ReadUInt32() -ne 0x00004550) { throw "Signature PE invalide dans l’application installée." }
             $machine = $reader.ReadUInt16()
           } finally { $reader.Dispose() }
           if ($machine -ne 0x8664) { throw ("L’application installée n’est pas x64 : machine PE 0x{0:X4}." -f $machine) }
