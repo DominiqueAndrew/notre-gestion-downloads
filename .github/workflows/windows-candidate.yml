@@ -4,11 +4,11 @@ on:
   workflow_dispatch:
     inputs:
       release_tag:
-        description: Étiquette du brouillon vérifié
+        description: Version vMAJOR.MINOR.PATCH du brouillon vérifié
         required: true
         type: string
       installer_name:
-        description: Nom exact du fichier du brouillon
+        description: Notre-gestion-MAJOR.MINOR.PATCH-Windows-x64.exe
         required: true
         type: string
       expected_sha256:
@@ -37,27 +37,26 @@ jobs:
         with:
           node-version: 22
 
-      - name: Télécharger le seul brouillon .3.0 accepté et contrôler son SHA-256
+      - name: Télécharger le candidat par son lien temporaire et contrôler son SHA-256
         shell: pwsh
         env:
-          GH_TOKEN: ${{ github.token }}
+          CANDIDATE_DOWNLOAD_URL: ${{ secrets.CANDIDATE_DOWNLOAD_URL }}
           RELEASE_TAG: ${{ inputs.release_tag }}
           INSTALLER_NAME: ${{ inputs.installer_name }}
           EXPECTED_SHA256: ${{ inputs.expected_sha256 }}
         run: |
-          if ($env:RELEASE_TAG -ne 'v0.3.0') { throw 'Le tag du candidat doit être v0.3.0.' }
-          if ($env:INSTALLER_NAME -ne 'Notre-gestion-0.3.0-Windows-x64.exe') { throw 'Le nom du fichier du candidat ne correspond pas à v0.3.0 Windows x64.' }
+          if ($env:RELEASE_TAG -notmatch '^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$') { throw 'La version doit suivre vMAJOR.MINOR.PATCH.' }
+          $version = $env:RELEASE_TAG.Substring(1)
+          $expectedName = "Notre-gestion-$version-Windows-x64.exe"
+          if ($env:INSTALLER_NAME -ne $expectedName) { throw "Le nom du fichier du candidat doit être $expectedName." }
           if ($env:EXPECTED_SHA256 -notmatch '^[A-Fa-f0-9]{64}$') { throw 'La somme SHA-256 doit contenir 64 caractères hexadécimaux.' }
-          $repository = $env:GITHUB_REPOSITORY
-          $releases = gh api "repos/$repository/releases?per_page=100" | ConvertFrom-Json
-          $release = @($releases | Where-Object { $_.tag_name -eq $env:RELEASE_TAG -and $_.draft } | Select-Object -First 1)
-          if ($release.Count -ne 1) { throw 'Aucun brouillon privé de v0.3.0 ne correspond à ce tag.' }
-          if (@($release[0].assets | Where-Object { $_.name -eq $env:INSTALLER_NAME }).Count -ne 1) { throw 'Le programme précis est absent du brouillon.' }
+          if ([string]::IsNullOrWhiteSpace($env:CANDIDATE_DOWNLOAD_URL)) { throw 'Le lien temporaire du candidat est absent.' }
           $destination = Join-Path $env:RUNNER_TEMP 'candidate'
           New-Item -ItemType Directory -Path $destination | Out-Null
-          gh release download $env:RELEASE_TAG --repo $repository --pattern $env:INSTALLER_NAME --dir $destination
-          if ($LASTEXITCODE -ne 0) { throw "GitHub n’a pas fourni le programme du brouillon." }
           $installer = Join-Path $destination $env:INSTALLER_NAME
+          try { Invoke-WebRequest -Uri $env:CANDIDATE_DOWNLOAD_URL -OutFile $installer -MaximumRedirection 3 -ErrorAction Stop }
+          catch { throw 'Le téléchargement du candidat a échoué; recréez le lien temporaire signé.' }
+          "VERSION=$version" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
           $actualSha256 = (Get-FileHash -LiteralPath $installer -Algorithm SHA256).Hash.ToLowerInvariant()
           if ($actualSha256 -ne $env:EXPECTED_SHA256.ToLowerInvariant()) { throw "Le SHA-256 $actualSha256 ne correspond pas à la somme attendue." }
           if ((Get-Item -LiteralPath $installer).Length -lt 50000000) { throw 'Le programme est incomplet ou trop petit pour contenir Electron et ses ressources.' }
@@ -107,7 +106,8 @@ jobs:
           $application = Get-ChildItem -LiteralPath $installRoot -Filter 'Notre gestion.exe' -File -Recurse | Select-Object -First 1
           if (-not $application) { throw 'Le programme exécutable attendu est absent après installation.' }
           $info = (Get-Item -LiteralPath $application.FullName).VersionInfo
-          if ($info.ProductVersion -notmatch '^0\.3\.0') { throw "Version installée inattendue : $($info.ProductVersion)." }
+          $versionPattern = '^' + [regex]::Escape($env:VERSION) + '(\.0)?$'
+          if ($info.ProductVersion -notmatch $versionPattern) { throw "Version installée inattendue : $($info.ProductVersion); attendue $env:VERSION." }
           $stream = [System.IO.File]::OpenRead($application.FullName)
           $reader = [System.IO.BinaryReader]::new($stream)
           try {
