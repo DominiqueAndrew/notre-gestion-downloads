@@ -29,6 +29,11 @@ async function switchBusiness(business) {
   if (await selector.count()) return selector.click();
   await nav(business === 'beauty' ? 'beauty-list' : 'regina:lodging');
 }
+async function reservationAction(prefix) {
+  const action = page.locator('.reservation-row [data-route^="' + prefix + '"]').first();
+  if (!(await action.isVisible())) await page.locator('.reservation-row details.row-menu summary').first().click();
+  await action.click({ noWaitAfter: true });
+}
 const heading = name => page.getByRole('heading', { name, exact: true, level: 1 }).waitFor();
 const snap = async () => (await page.evaluate(() => window.gestion.call('snapshot'))).value;
 async function start(profile) {
@@ -40,7 +45,7 @@ async function start(profile) {
   page.setDefaultTimeout(12000);
   await page.locator('#unlock-form').waitFor();
   const runtime = await app.evaluate(({ app }) => ({ version: app.getVersion(), platform: process.platform, electron: process.versions.electron, folder: app.getPath('userData') }));
-  assert.equal(path.resolve(runtime.folder), path.resolve(userData), 'isolated app data path');
+  assert.equal(fs.realpathSync(runtime.folder), fs.realpathSync(userData), 'isolated app data path');
   await app.evaluate(({ session }) => {
     session.defaultSession.webRequest.onBeforeRequest({ urls: ['http://*/*', 'https://*/*'] }, (_, callback) => callback({ cancel: true }));
   });
@@ -122,8 +127,8 @@ async function run() {
   await nav('today');
   await metric('Encaissements enregistrés',23000);
   await metric('Reste dû connu',100000);
-  await page.locator('.reservation-row [data-route^="arrive:"]').click();
-  await field('date',previousDay); await commit();
+  await reservationAction('arrive:');
+  await field('date',previousDay); await field('source','Réception fictive'); await commit();
   await nav('today');
   await page.locator('.reservation-row [data-route^="money:"]').click();
   await field('amount','17000'); await field('date',day); await field('reference','Reçu FICTIF');
@@ -135,8 +140,8 @@ async function run() {
   await geometry('regina');
   let snapshot = await snap();
   assert.ok(snapshot.checks.some(c => c.purpose === 'departure' && c.status === 'todo'));
-  await page.locator('.reservation-row [data-route^="depart:"]').click();
-  await form().locator('[name=review]').selectOption('unknown'); await form().locator('[name=ack]').check(); await commit();
+  await reservationAction('depart:');
+  await field('source','Réception fictive'); await form().locator('[name=review]').selectOption('unknown'); await form().locator('[name=ack]').check(); await commit();
   snapshot = await snap();
   assert.ok(snapshot.checks.some(c => c.purpose === 'balance' && c.status === 'todo'));
   mark('Reservation, arrival, two payments, expense, departure and outstanding-balance reminder passed.');
@@ -149,13 +154,13 @@ async function run() {
   await geometry('marc-arthur');
   await nav('reports');
   await page.getByText('Historique insuffisant', { exact: true }).waitFor();
-  await exportFile('export-csv', outputFile('rapport-marc-arthur.csv'));
+  await exportFile('export-report-csv', outputFile('rapport-marc-arthur.csv'));
   const beautyCsv = fs.readFileSync(outputFile('rapport-marc-arthur.csv'), 'utf8');
   assert.ok(beautyCsv.startsWith('\uFEFF') && beautyCsv.includes('"beauty"') && beautyCsv.includes('Journal FICTIF B'));
   await nav('regina:lodging'); await switchBusiness('regina'); await heading('Regina Home'); await metric('Encaissements enregistrés',40000); await metric('Reste dû connu',83000);
   assert.ok(!(await page.locator('main').innerText()).includes('Journal FICTIF B'));
   await nav('reports');
-  await exportFile('export-csv', outputFile('rapport-regina.csv'));
+  await exportFile('export-report-csv', outputFile('rapport-regina.csv'));
   const reginaCsv = fs.readFileSync(outputFile('rapport-regina.csv'), 'utf8');
   assert.ok(reginaCsv.startsWith('\uFEFF') && reginaCsv.includes('Séjour FICTIF A') && !reginaCsv.includes('Journal FICTIF B'));
   await exportFile('export-pdf', outputFile('rapport-regina.pdf'));

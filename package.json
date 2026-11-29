@@ -5,7 +5,8 @@
   "description": "Vérification Windows isolée avec données entièrement fictives.",
   "type": "commonjs",
   "scripts": {
-    "test:windows": "node smoke.cjs"
+    "test:windows": "node smoke.cjs",
+    "test:manager-day": "node manager-day.cjs"
   },
   "devDependencies": {
     "playwright-core": "1.62.1"

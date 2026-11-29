@@ -25,7 +25,7 @@ concurrency:
 
 jobs:
   installed-windows-x64:
-    name: Installation, saisies et restauration Windows x64
+    name: Installation, gestion du jour et restauration Windows x64
     runs-on: windows-2025
     timeout-minutes: 20
     steps:
@@ -65,6 +65,39 @@ jobs:
           Write-Host "SHA-256 vérifié : $actualSha256"
           "INSTALLER=$installer" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
 
+      - name: Relever Windows et vérifier Authenticode du programme d’installation
+        shell: pwsh
+        run: |
+          $os = Get-CimInstance -ClassName Win32_OperatingSystem
+          $processor = Get-CimInstance -ClassName Win32_Processor | Select-Object -First 1
+          $signature = Get-AuthenticodeSignature -LiteralPath $env:INSTALLER
+          $installerRecord = [pscustomobject]@{
+            file = Split-Path -Leaf $env:INSTALLER
+            sha256 = (Get-FileHash -LiteralPath $env:INSTALLER -Algorithm SHA256).Hash.ToLowerInvariant()
+            authenticode = [string]$signature.Status
+            statusMessage = $signature.StatusMessage
+            signer = $signature.SignerCertificate.Subject
+            thumbprint = $signature.SignerCertificate.Thumbprint
+          }
+          $report = [pscustomobject]@{
+            os = [pscustomobject]@{
+              name = $os.Caption
+              version = $os.Version
+              build = $os.BuildNumber
+              architecture = $os.OSArchitecture
+              processorArchitecture = $processor.Architecture
+              runnerArchitecture = $env:PROCESSOR_ARCHITECTURE
+            }
+            python = (python --version 2>&1 | Out-String).Trim()
+            installer = $installerRecord
+          }
+          New-Item -ItemType Directory -Force -Path (Join-Path $PWD 'evidence') | Out-Null
+          $report | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath (Join-Path $PWD 'evidence/authenticode.json') -Encoding utf8
+          Write-Host "Windows : $($os.Caption) $($os.Version), build $($os.BuildNumber), $($os.OSArchitecture); CPU architecture code $($processor.Architecture); runner $env:PROCESSOR_ARCHITECTURE"
+          Write-Host "Python : $($report.python)"
+          Write-Host "Authenticode installateur : $($installerRecord.authenticode)"
+          if ($signature.Status -notin @('NotSigned','Valid')) { throw "État Authenticode inattendu : $($signature.Status) — $($signature.StatusMessage)" }
+
       - name: Installer silencieusement le programme Windows
         shell: pwsh
         run: |
@@ -75,6 +108,22 @@ jobs:
           if (-not $application) { throw 'Le programme exécutable attendu est absent après installation.' }
           $info = (Get-Item -LiteralPath $application.FullName).VersionInfo
           if ($info.ProductVersion -notmatch '^0\.3\.0') { throw "Version installée inattendue : $($info.ProductVersion)." }
+          $signature = Get-AuthenticodeSignature -LiteralPath $application.FullName
+          $appRecord = [pscustomobject]@{
+            file = Split-Path -Leaf $application.FullName
+            version = $info.ProductVersion
+            sha256 = (Get-FileHash -LiteralPath $application.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+            authenticode = [string]$signature.Status
+            statusMessage = $signature.StatusMessage
+            signer = $signature.SignerCertificate.Subject
+            thumbprint = $signature.SignerCertificate.Thumbprint
+          }
+          $attestationPath = Join-Path $PWD 'evidence/authenticode.json'
+          $attestation = Get-Content -Raw -LiteralPath $attestationPath | ConvertFrom-Json
+          $attestation | Add-Member -MemberType NoteProperty -Name installedApplication -Value $appRecord -Force
+          $attestation | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath $attestationPath -Encoding utf8
+          Write-Host "Authenticode exécutable installé : $($appRecord.authenticode)"
+          if ($signature.Status -notin @('NotSigned','Valid')) { throw "État Authenticode de l’application inattendu : $($signature.Status) — $($signature.StatusMessage)" }
           "APP_EXE=$($application.FullName)" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
           Write-Host "Installé : $($application.FullName)"
           Write-Host "Version : $($info.ProductVersion)"
@@ -87,8 +136,13 @@ jobs:
         run: |
           New-NetFirewallRule -DisplayName 'Notre gestion test sans réseau' -Direction Outbound -Program $env:APP_EXE -Action Block -Profile Any | Out-Null
 
-      - name: Exercer les tableaux, rappels, rapports et sauvegarde restaurée
+      - name: Exercer réservations, paiements, séparation et restauration hors ligne
         run: npm run test:windows
+        env:
+          EVIDENCE_DIR: evidence
+
+      - name: Exercer récapitulatifs, versements, personnel et Excel hors ligne
+        run: npm run test:manager-day
         env:
           EVIDENCE_DIR: evidence
 
@@ -96,6 +150,14 @@ jobs:
         if: always()
         shell: pwsh
         run: |
+          $attestationPath = Join-Path $PWD 'evidence/authenticode.json'
+          if (Test-Path -LiteralPath $attestationPath) {
+            $attestation = Get-Content -Raw -LiteralPath $attestationPath | ConvertFrom-Json
+            "## Windows et signature du candidat" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Encoding utf8 -Append
+            "- $($attestation.os.name) $($attestation.os.version), build $($attestation.os.build), $($attestation.os.architecture); CPU code $($attestation.os.processorArchitecture); runner $($attestation.os.runnerArchitecture)" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Encoding utf8 -Append
+            "- Installateur $($attestation.installer.file) — Authenticode $($attestation.installer.authenticode); SHA-256 $($attestation.installer.sha256)" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Encoding utf8 -Append
+            if ($attestation.installedApplication) { "- $($attestation.installedApplication.file), version $($attestation.installedApplication.version) — Authenticode $($attestation.installedApplication.authenticode); SHA-256 $($attestation.installedApplication.sha256)" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Encoding utf8 -Append }
+          }
           $result = Join-Path $PWD 'evidence/result.json'
           if (Test-Path -LiteralPath $result) {
             $summary = Get-Content -Raw -LiteralPath $result | ConvertFrom-Json
@@ -103,6 +165,69 @@ jobs:
             "- Version $($summary.runtime.version), Windows $($summary.os), Electron $($summary.runtime.electron)" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Encoding utf8 -Append
             "- Profil fictif du $($summary.day). $($summary.records.orders) réservation, $($summary.records.entries) écritures et $($summary.records.reports) relevé." | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Encoding utf8 -Append
             foreach ($item in $summary.log) { "- $item" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Encoding utf8 -Append }
+          }
+          $managerDayResult = Join-Path $PWD 'evidence/manager-day.json'
+          if (Test-Path -LiteralPath $managerDayResult) {
+            $summary = Get-Content -Raw -LiteralPath $managerDayResult | ConvertFrom-Json
+            "## Saisie fictive d’une journée de gestion" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Encoding utf8 -Append
+            "- Date de Douala : $($summary.day) · erreurs JavaScript : $($summary.errors.Count)" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Encoding utf8 -Append
+            foreach ($item in $summary.steps) { "- $item" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Encoding utf8 -Append }
+          }
+
+      - name: Afficher les deux tableaux fictifs comme images compactes
+        if: success()
+        shell: pwsh
+        run: |
+          Add-Type -AssemblyName System.Drawing
+          $images = [ordered]@{
+            regina = Join-Path $PWD 'evidence/regina.png'
+            'marc-arthur' = Join-Path $PWD 'evidence/marc-arthur.png'
+          }
+          $jpegCodec = [System.Drawing.Imaging.ImageCodecInfo]::GetImageEncoders() | Where-Object { $_.MimeType -eq 'image/jpeg' } | Select-Object -First 1
+          foreach ($name in $images.Keys) {
+            $sourcePath = $images[$name]
+            if (-not (Test-Path -LiteralPath $sourcePath)) { throw "Capture manquante : $sourcePath" }
+            $sourceImage = [System.Drawing.Image]::FromFile($sourcePath)
+            $targetWidth = [int][Math]::Min(1120, $sourceImage.Width)
+            $targetHeight = [int][Math]::Floor($sourceImage.Height * ($targetWidth / $sourceImage.Width))
+            $jpegPath = Join-Path $env:RUNNER_TEMP ($name + '.jpg')
+            $quality = [long]80
+            try {
+              while ($true) {
+                $bitmap = [System.Drawing.Bitmap]::new($targetWidth, $targetHeight)
+                $graphics = [System.Drawing.Graphics]::FromImage($bitmap)
+                $parameters = [System.Drawing.Imaging.EncoderParameters]::new(1)
+                try {
+                  $graphics.InterpolationMode = [System.Drawing.Drawing2D.InterpolationMode]::HighQualityBicubic
+                  $graphics.SmoothingMode = [System.Drawing.Drawing2D.SmoothingMode]::HighQuality
+                  $graphics.DrawImage($sourceImage, 0, 0, $targetWidth, $targetHeight)
+                  $parameters.Param[0] = [System.Drawing.Imaging.EncoderParameter]::new([System.Drawing.Imaging.Encoder]::Quality, $quality)
+                  $bitmap.Save($jpegPath, $jpegCodec, $parameters)
+                } finally {
+                  $parameters.Dispose(); $graphics.Dispose(); $bitmap.Dispose()
+                }
+                $bytes = [System.IO.File]::ReadAllBytes($jpegPath)
+                if ($bytes.Length -le 90000) { break }
+                if ($quality -gt 50) { $quality -= 10 }
+                else { $targetWidth = [int][Math]::Floor($targetWidth * 0.85); $targetHeight = [int][Math]::Floor($targetHeight * 0.85); $quality = 75 }
+                if ($targetWidth -lt 480) { throw "Impossible de compresser l’image $name sous 90 Ko." }
+              }
+              $sha = (Get-FileHash -LiteralPath $jpegPath -Algorithm SHA256).Hash.ToLowerInvariant()
+              Write-Host ("IMAGE_BEGIN name={0} format=jpeg width={1} height={2} bytes={3} sha256={4}" -f $name,$targetWidth,$targetHeight,$bytes.Length,$sha)
+              $encoded = [Convert]::ToBase64String($bytes)
+              $chunkSize = 4600
+              $chunkCount = [int][Math]::Ceiling($encoded.Length / $chunkSize)
+              $offset = 0
+              $index = 1
+              while ($offset -lt $encoded.Length) {
+                $length = [Math]::Min($chunkSize, $encoded.Length - $offset)
+                $part = $encoded.Substring($offset, $length)
+                Write-Host ("IMAGE_CHUNK name={0} part={1}/{2} data={3}" -f $name,$index,$chunkCount,$part)
+                $offset += $chunkSize
+                $index++
+              }
+              Write-Host ("IMAGE_END name={0}" -f $name)
+            } finally { $sourceImage.Dispose() }
           }
 
       - name: Retirer la règle temporaire du pare-feu

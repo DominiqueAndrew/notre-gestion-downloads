@@ -20,4 +20,4 @@ Dans **Votre espace**, téléchargez le modèle Excel de la bonne entreprise et 
 
 ## À propos du test Windows
 
-Chaque candidat est installé sur un ordinateur Windows x64 hébergé par GitHub, puis testé hors ligne avec des données fictives. Le test vérifie les deux entreprises, les saisies, les rappels, les rapports, les exports, la sauvegarde et sa restauration. Il ne vérifie pas le HP de votre mère. Aucun dossier d’entreprise ou fichier d’essai n’est ajouté aux téléchargements publics.
+Chaque candidat est installé sur un ordinateur Windows x64 hébergé par GitHub, puis testé hors ligne avec des données fictives. Le test couvre les deux entreprises, les réservations, versements, récapitulatifs, personnel, modèles Excel, rapports, sauvegardes et restauration. Il ne vérifie pas le HP de votre mère. Le journal public contient un bref compte rendu et deux petites captures avec des données fictives seulement; aucun dossier d’entreprise ni fichier d’essai n’est conservé comme téléchargement.
