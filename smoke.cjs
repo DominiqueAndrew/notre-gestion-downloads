@@ -1,0 +1,157 @@
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const { _electron: electron } = require('playwright-core');
+
+// Run against an installed executable or an extracted application with its matching Electron.
+const root = fs.mkdtempSync(path.join(os.tmpdir(), 'gestion-smoke-'));
+const evidence = process.env.EVIDENCE_DIR || path.join(root, 'evidence');
+fs.mkdirSync(evidence, { recursive: true });
+const password = 'Phrase fictive de verification';
+const backupFile = path.join(root, 'essai.ngbackup');
+const day = new Intl.DateTimeFormat('en-CA', { timeZone: 'Africa/Douala', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
+const previousDay = new Date(Date.parse(day) - 86400000).toISOString().slice(0, 10);
+const log = [];
+let app, page;
+const mark = item => { log.push(item); console.log(item); };
+const form = () => page.locator('main form');
+const field = (name, value) => form().locator('[name="' + name + '"]').fill(value);
+const clickRoute = route => page.locator('main [data-route="' + route + '"]').first().click();
+const nav = route => page.locator('nav [data-route="' + route + '"]').click();
+const heading = name => page.getByRole('heading', { name, exact: true, level: 1 }).waitFor();
+const snap = async () => (await page.evaluate(() => window.gestion.call('snapshot'))).value;
+async function start(profile) {
+  const userData = path.join(root, profile);
+  const args = [...(process.env.APP_SOURCE ? [process.env.APP_SOURCE] : []), '--validation', '--user-data-dir=' + userData, '--disable-background-networking'];
+  app = await electron.launch({ executablePath: process.env.APP_EXE, args,
+    env: { ...process.env, NOTRE_GESTION_TEST: '1', NOTRE_GESTION_TEST_PROFILE: userData }, timeout: 60000 });
+  page = await app.firstWindow();
+  page.setDefaultTimeout(12000);
+  await page.locator('#unlock-form').waitFor();
+  const runtime = await app.evaluate(({ app }) => ({ version: app.getVersion(), platform: process.platform, electron: process.versions.electron, folder: app.getPath('userData') }));
+  assert.equal(path.resolve(runtime.folder), path.resolve(userData), 'isolated app data path');
+  await app.evaluate(({ session }) => {
+    session.defaultSession.webRequest.onBeforeRequest({ urls: ['http://*/*', 'https://*/*'] }, (_, callback) => callback({ cancel: true }));
+  });
+  assert.equal((await page.evaluate(() => window.gestion.call('status'))).value.validation, true);
+  return { version: runtime.version, platform: runtime.platform, electron: runtime.electron };
+}
+async function unlock(create = false) {
+  if (create) await field('manager', 'Essai fictif');
+  await field('password', password);
+  if (create) await field('confirmation', password);
+  await form().locator('button[type=submit]').click();
+  await page.locator('.dashboard').waitFor();
+}
+async function commit() {
+  await form().locator('button[type=submit]').click();
+  await page.locator('#details[open] [data-action=confirm]').click();
+  await page.locator('#details').waitFor({ state: 'hidden' });
+}
+async function metric(label, expected) {
+  const card = page.locator('.metric').filter({ has: page.getByRole('heading', { name: label, exact: true }) });
+  const value = (await card.locator('.amount').innerText()).replace(/[^0-9-]/g, '');
+  assert.equal(value, String(expected), label);
+}
+async function geometry(business) {
+  for (const [width, height] of [[1024,768],[1366,768],[1920,1080]]) {
+    await app.evaluate(({ BrowserWindow }, size) => BrowserWindow.getAllWindows()[0].setContentSize(...size), [width,height]);
+    const bounds = await page.evaluate(() => ({ client: document.documentElement.clientWidth, scroll: document.documentElement.scrollWidth }));
+    assert.ok(bounds.scroll <= bounds.client + 1, JSON.stringify(bounds));
+    if (width === 1366) await page.screenshot({ path: path.join(evidence, business + '.png') });
+  }
+}
+async function fileDialog(operation) {
+  // Substitute only the OS path selection. The application performs encryption, disk I/O, preview and restore.
+  await nav('backup');
+  await page.locator('[data-action=' + operation + ']').click({ noWaitAfter: true });
+  const secret = page.locator('#secret-form');
+  await secret.waitFor();
+  await app.evaluate(({ dialog }, file) => {
+    dialog.showSaveDialog = async () => ({ canceled: false, filePath: file });
+    dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [file] });
+  }, backupFile);
+  await secret.locator('[name=password]').fill(password);
+  if (operation === 'backup-create') await secret.locator('[name=confirmation]').fill(password);
+  const submission = secret.locator('[type=submit]').click({ noWaitAfter: true });
+  if (operation === 'backup-restore') {
+    const review = page.locator('#details [data-action="restore-confirm"]');
+    await review.waitFor();
+    await review.click({ noWaitAfter: true });
+  }
+  await page.locator('#details').waitFor({ state: 'hidden' });
+  await submission;
+}
+async function close() {
+  await page.locator('[data-action=lock]').click();
+  await page.locator('#unlock-form').waitFor();
+  await app.close();
+  app = null;
+}
+async function run() {
+  const runtime = await start('origin');
+  await unlock(true);
+  assert.equal((await snap()).orders.length, 0);
+  await clickRoute('regina:lodging');
+  await page.locator('main [data-route^="stay:"]').first().click();
+  for (const [key, value] of Object.entries({ reference:'Séjour FICTIF A', total:'123000', start:previousDay, end:day, paid:'23000', paymentDate:day })) await field(key,value);
+  await commit();
+  await nav('today');
+  await metric('Encaissements enregistrés',23000);
+  await metric('Reste dû connu',100000);
+  await page.locator('.reservation-row [data-route^="arrive:"]').click();
+  await field('date',previousDay); await commit();
+  await nav('today');
+  await page.locator('.reservation-row [data-route^="money:"]').click();
+  await field('amount','17000'); await field('date',day); await field('reference','Reçu FICTIF');
+  await commit(); await nav('today');
+  await metric('Reste dû connu',83000);
+  await clickRoute('expense:regina');
+  await field('reference','Linge FICTIF'); await field('amount','3000'); await field('date',day); await commit();
+  await nav('today'); await metric('Dépenses payées connues',3000);
+  await geometry('regina');
+  let snapshot = await snap();
+  assert.ok(snapshot.checks.some(c => c.purpose === 'departure' && c.status === 'todo'));
+  await page.locator('.reservation-row [data-route^="depart:"]').click();
+  await form().locator('[name=review]').selectOption('unknown'); await form().locator('[name=ack]').check(); await commit();
+  snapshot = await snap();
+  assert.ok(snapshot.checks.some(c => c.purpose === 'balance' && c.status === 'todo'));
+  mark('Reservation, arrival, two payments, expense, departure and outstanding-balance reminder passed.');
+  await nav('beauty-list'); await heading('Marc Arthur'); await clickRoute('beauty');
+  await field('day', day); await field('reference','Journal FICTIF B'); await field('revenue','61000'); await field('receipts','48000');
+  await commit(); await nav('today'); await heading('Marc Arthur');
+  await metric('Chiffre d’affaires communiqué',61000); await metric('Encaissements enregistrés',48000);
+  assert.equal((await page.locator('.metric').filter({ hasText:'Dépenses payées connues' }).locator('.amount').innerText()), 'À compléter');
+  assert.ok(!(await page.locator('main').innerText()).includes('Séjour FICTIF A'));
+  await geometry('marc-arthur');
+  await nav('reports'); assert.ok((await page.locator('main').innerText()).includes('Historique insuffisant'));
+  await nav('regina:lodging'); await heading('Regina Home'); await metric('Encaissements enregistrés',40000); await metric('Reste dû connu',83000);
+  assert.ok(!(await page.locator('main').innerText()).includes('Journal FICTIF B'));
+  mark('Distinct dashboards, known 61,000 revenue versus 48,000 receipts, missing expense, reports and layouts passed.');
+  const before = await snap();
+  await fileDialog('backup-create');
+  await page.waitForFunction(() => !document.querySelector('#details').open);
+  assert.ok(fs.statSync(backupFile).size > 0);
+  await close();
+  await start('origin');
+  await field('password','Une autre phrase fictive'); await form().locator('[type=submit]').click();
+  await page.locator('#unlock-error:not(:empty)').waitFor(); await unlock();
+  assert.deepEqual((await snap()).entries,before.entries);
+  await close(); await start('replacement'); await unlock(true);
+  assert.equal((await snap()).entries.length,0);
+  await fileDialog('backup-restore');
+  await page.locator('#details').waitFor({state:'hidden'});
+  const restored = await snap();
+  for (const key of ['entries','orders','reports','checks','history','drafts']) assert.deepEqual(restored[key],before[key],key);
+  assert.notEqual(restored.deviceId,before.deviceId);
+  await close();
+  mark('Wrong phrase refused. Offline records survived process restart and portable restore to a second empty profile.');
+  fs.writeFileSync(path.join(evidence,'result.json'),JSON.stringify({runtime,os:os.release(),day,log,records:{orders:before.orders.length,entries:before.entries.length,reports:before.reports.length}},null,2));
+}
+run().catch(async error => {
+  console.error(error);
+  if(page) console.error((await page.locator('body').innerText().catch(()=> '')).slice(-1800));
+  if(app) app.process().kill();
+  process.exitCode=1;
+});

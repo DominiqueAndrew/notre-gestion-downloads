@@ -1,0 +1,107 @@
+name: Essai du programme Windows
+
+on:
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: Étiquette du brouillon vérifié
+        required: true
+        type: string
+      installer_name:
+        description: Nom exact du fichier du brouillon
+        required: true
+        type: string
+      expected_sha256:
+        description: Somme SHA-256 attendue, 64 caractères hexadécimaux
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-candidate-${{ inputs.release_tag }}
+  cancel-in-progress: false
+
+jobs:
+  installed-windows-x64:
+    name: Installation, saisies et restauration Windows x64
+    runs-on: windows-2025
+    timeout-minutes: 20
+    steps:
+      - name: Récupérer le vérificateur public
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+
+      - name: Préparer Node.js
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Télécharger le seul brouillon .3.0 accepté et contrôler son SHA-256
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ inputs.release_tag }}
+          INSTALLER_NAME: ${{ inputs.installer_name }}
+          EXPECTED_SHA256: ${{ inputs.expected_sha256 }}
+        run: |
+          if ($env:RELEASE_TAG -ne 'v0.3.0') { throw 'Le tag du candidat doit être v0.3.0.' }
+          if ($env:INSTALLER_NAME -ne 'Notre-gestion-0.3.0-Windows-x64.exe') { throw 'Le nom du fichier du candidat ne correspond pas à v0.3.0 Windows x64.' }
+          if ($env:EXPECTED_SHA256 -notmatch '^[A-Fa-f0-9]{64}$') { throw 'La somme SHA-256 doit contenir 64 caractères hexadécimaux.' }
+          $repository = $env:GITHUB_REPOSITORY
+          $releases = gh api "repos/$repository/releases?per_page=100" | ConvertFrom-Json
+          $release = @($releases | Where-Object { $_.tag_name -eq $env:RELEASE_TAG -and $_.draft } | Select-Object -First 1)
+          if ($release.Count -ne 1) { throw 'Aucun brouillon privé de v0.3.0 ne correspond à ce tag.' }
+          if (@($release[0].assets | Where-Object { $_.name -eq $env:INSTALLER_NAME }).Count -ne 1) { throw 'Le programme précis est absent du brouillon.' }
+          $destination = Join-Path $env:RUNNER_TEMP 'candidate'
+          New-Item -ItemType Directory -Path $destination | Out-Null
+          gh release download $env:RELEASE_TAG --repo $repository --pattern $env:INSTALLER_NAME --dir $destination
+          if ($LASTEXITCODE -ne 0) { throw 'GitHub n’a pas fourni le programme du brouillon.' }
+          $installer = Join-Path $destination $env:INSTALLER_NAME
+          $actualSha256 = (Get-FileHash -LiteralPath $installer -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($actualSha256 -ne $env:EXPECTED_SHA256.ToLowerInvariant()) { throw "Le SHA-256 $actualSha256 ne correspond pas à la somme attendue." }
+          if ((Get-Item -LiteralPath $installer).Length -lt 50000000) { throw 'Le programme est incomplet ou trop petit pour contenir Electron et ses ressources.' }
+          Write-Host "Fichier exact : $($env:INSTALLER_NAME)"
+          Write-Host "SHA-256 vérifié : $actualSha256"
+          "INSTALLER=$installer" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+
+      - name: Installer silencieusement le programme Windows
+        shell: pwsh
+        run: |
+          $installRoot = Join-Path $env:RUNNER_TEMP 'Notre-gestion-Windows'
+          $installer = Start-Process -FilePath $env:INSTALLER -ArgumentList @('/S', "/D=$installRoot") -Wait -PassThru
+          if ($installer.ExitCode -ne 0) { throw "Le programme d’installation a retourné $($installer.ExitCode)." }
+          $application = Get-ChildItem -LiteralPath $installRoot -Filter 'Notre gestion.exe' -File -Recurse | Select-Object -First 1
+          if (-not $application) { throw 'Le programme exécutable attendu est absent après installation.' }
+          $info = (Get-Item -LiteralPath $application.FullName).VersionInfo
+          if ($info.ProductVersion -notmatch '^0\.3\.0') { throw "Version installée inattendue : $($info.ProductVersion)." }
+          "APP_EXE=$($application.FullName)" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          Write-Host "Installé : $($application.FullName)"
+          Write-Host "Version : $($info.ProductVersion)"
+
+      - name: Installer la dépendance figée de l’outil de test
+        run: npm ci --ignore-scripts --no-audit --no-fund
+
+      - name: Interdire le réseau au programme pendant l’essai
+        shell: pwsh
+        run: |
+          New-NetFirewallRule -DisplayName 'Notre gestion test sans réseau' -Direction Outbound -Program $env:APP_EXE -Action Block -Profile Any | Out-Null
+
+      - name: Exercer les tableaux, rappels, rapports et sauvegarde restaurée
+        run: npm run test:windows
+        env:
+          EVIDENCE_DIR: evidence
+
+      - name: Conserver les captures et le résumé sept jours
+        if: always() && hashFiles('evidence/**') != ''
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: windows-v0.3.0-candidat-${{ github.run_id }}
+          path: evidence/
+          retention-days: 7
+
+      - name: Retirer la règle temporaire du pare-feu
+        if: always()
+        shell: pwsh
+        run: Get-NetFirewallRule -DisplayName 'Notre gestion test sans réseau' -ErrorAction SilentlyContinue | Remove-NetFirewallRule
