@@ -97,6 +97,32 @@ jobs:
           Write-Host "Authenticode installateur : $($installerRecord.authenticode)"
           if ($signature.Status -notin @('NotSigned','Valid')) { throw "État Authenticode inattendu : $($signature.Status) — $($signature.StatusMessage)" }
 
+      - name: Installer la dépendance figée de l’outil de test
+        run: npm ci --ignore-scripts --no-audit --no-fund
+
+      - name: Préparer un dossier fictif avec la version publique précédente
+        shell: pwsh
+        run: |
+          $previous = Invoke-RestMethod 'https://api.github.com/repos/DominiqueAndrew/notre-gestion-downloads/releases/latest'
+          if ($previous.draft -or $previous.prerelease -or $previous.tag_name -notmatch '^v(\d+\.\d+\.\d+)$') { throw 'Version précédente invalide.' }
+          $prevVersion = $Matches[1]
+          if ([version]$prevVersion -ge [version]$env:VERSION) { throw 'Le candidat doit être plus récent que la version publiée.' }
+          $name = "Notre-gestion-$prevVersion-Windows-x64.exe"
+          $asset = @($previous.assets | Where-Object name -eq $name)
+          $url = "https://github.com/DominiqueAndrew/notre-gestion-downloads/releases/download/v$prevVersion/$name"
+          if ($asset.Count -ne 1 -or $asset[0].browser_download_url -cne $url -or $asset[0].digest -notmatch '^sha256:[a-f0-9]{64}$') { throw 'Fichier public précédent invalide.' }
+          $file = Join-Path $env:RUNNER_TEMP $name
+          Invoke-WebRequest $url -OutFile $file
+          if (('sha256:' + (Get-FileHash $file).Hash.ToLowerInvariant()) -ne $asset[0].digest) { throw 'Copie précédente incomplète.' }
+          $installRoot = Join-Path $env:RUNNER_TEMP 'Notre-gestion-Windows'
+          $result = Start-Process $file -ArgumentList @('/S', "/D=$installRoot") -Wait -PassThru
+          if ($result.ExitCode -ne 0) { throw 'Installation précédente impossible.' }
+          $env:APP_EXE = Join-Path $installRoot 'Notre gestion.exe'
+          $versionPattern = '^' + [regex]::Escape($prevVersion) + '(\.0)?$'
+          if ((Get-Item $env:APP_EXE).VersionInfo.ProductVersion -notmatch $versionPattern) { throw 'Version précédente incorrecte.' }
+          Write-Host "Essai de mise à niveau depuis $prevVersion vers $env:VERSION."
+          node upgrade.cjs before
+
       - name: Installer silencieusement le programme Windows
         shell: pwsh
         run: |
@@ -140,8 +166,8 @@ jobs:
           Write-Host "Installé : $($application.FullName)"
           Write-Host "Version : $($info.ProductVersion) · architecture x64 (PE 0x8664)"
 
-      - name: Installer la dépendance figée de l’outil de test
-        run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Vérifier la mise à niveau, la connexion et l’avis de nouvelle version
+        run: node upgrade.cjs after
 
       - name: Interdire le réseau au programme pendant l’essai
         shell: pwsh
