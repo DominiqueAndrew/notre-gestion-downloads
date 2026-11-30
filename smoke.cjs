@@ -138,6 +138,47 @@ async function close() {
   await app.close();
   app = null;
 }
+async function pairingIdle() {
+  const profile = path.join(root, 'fresh-real-profile');
+  app = await electron.launch({ executablePath: process.env.APP_EXE,
+    args: [...(process.env.APP_SOURCE ? [process.env.APP_SOURCE] : []), '--user-data-dir=' + profile, '--disable-background-networking'],
+    env: { ...process.env, NOTRE_GESTION_TEST: '1', NOTRE_GESTION_TEST_PROFILE: profile }, timeout: 60000 });
+  page = await app.firstWindow();
+  page.setDefaultTimeout(12000);
+  await page.locator('#unlock-form').waitFor();
+  const runtime = await app.evaluate(({app}) => ({folder:app.getPath('userData')}));
+  const status = await page.evaluate(() => window.gestion.call('status')).then(result => result.value);
+  assert.equal(fs.realpathSync(runtime.folder), fs.realpathSync(profile), 'fresh fictional profile must remain isolated');
+  assert.equal(status.validation, false, 'pairing must be tested in an isolated normal profile');
+  await app.evaluate(({net}) => {
+    globalThis.__pairingMonitor = {attempts:[]};
+    const observe = address => {
+      const url = String(address);
+      if (!url.includes('/machine/')) return false;
+      globalThis.__pairingMonitor.attempts.push(new URL(url).pathname);
+      return true;
+    };
+    const originalFetch = globalThis.fetch.bind(globalThis);
+    globalThis.fetch = (address, options) => observe(address)
+      ? Promise.reject(Error('Pairing traffic intercepted by the fictional test monitor.'))
+      : originalFetch(address, options);
+    const originalNetFetch = net.fetch.bind(net);
+    net.fetch = (address, options) => observe(address)
+      ? Promise.reject(Error('Pairing traffic intercepted by the fictional test monitor.'))
+      : originalNetFetch(address, options);
+  });
+  await unlock(true);
+  await nav('connection');
+  const pairForm = page.locator('#pair-form');
+  await pairForm.waitFor();
+  assert.equal(await pairForm.locator('[name=code]').inputValue(), '');
+  await page.waitForTimeout(1200);
+  assert.deepEqual(await app.evaluate(() => globalThis.__pairingMonitor.attempts), [],
+    'a fresh workspace must not contact the pairing or sync endpoints before the manager acts');
+  assert.equal((await snap()).sync.configured, false);
+  mark('A fresh normal fictional profile displayed the one-time pairing form; the network monitor saw no pairing or sync request before a code was entered or the form submitted.');
+  await close();
+}
 async function run() {
   const runtime = await start('origin');
   await unlock(true);
@@ -208,6 +249,7 @@ async function run() {
   assert.notEqual(restored.deviceId,before.deviceId);
   await close();
   mark('Wrong phrase refused. Offline records survived process restart and portable restore to a second empty profile.');
+  await pairingIdle();
   fs.writeFileSync(path.join(evidence,'result.json'),JSON.stringify({runtime,os:os.release(),day,log,records:{orders:before.orders.length,entries:before.entries.length,reports:before.reports.length}},null,2));
 }
 run().catch(async error => {
