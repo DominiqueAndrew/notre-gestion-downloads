@@ -8,7 +8,8 @@ const { _electron: electron } = require('playwright-core');
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'gestion-smoke-'));
 const evidence = process.env.EVIDENCE_DIR || path.join(root, 'evidence');
 fs.mkdirSync(evidence, { recursive: true });
-const password = 'Phrase fictive de verification';
+const password = 'Essai08!';
+const backupPassword = 'USB20268';
 const backupFile = path.join(root, 'essai.ngbackup');
 const outputFile = file => path.join(root, file);
 const day = new Intl.DateTimeFormat('en-CA', { timeZone: 'Africa/Douala', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
@@ -53,11 +54,19 @@ async function start(profile) {
   return { version: runtime.version, platform: runtime.platform, electron: runtime.electron };
 }
 async function unlock(create = false) {
-  if (create) await field('manager', 'Essai fictif');
+  if (create) {
+    await field('manager', 'Essai fictif');
+    await field('password', 'Essai07');
+    await field('confirmation', 'Essai07');
+    assert.equal(await form().locator('[name=password]').evaluate(el => el.checkValidity()), false,
+      'the setup form must reject a seven-character phrase');
+    assert.equal(await form().locator('[name=password]').getAttribute('minlength'), '8');
+  }
   await field('password', password);
   if (create) await field('confirmation', password);
   await form().locator('button[type=submit]').click();
   await page.locator('.dashboard').waitFor();
+  if (create) mark('Fresh native setup marked seven characters too short, then opened the fictional profile with an eight-character local phrase.');
 }
 async function commit() {
   await form().locator('button[type=submit]').click();
@@ -110,8 +119,8 @@ async function fileDialog(operation) {
     dialog.showSaveDialog = async () => ({ canceled: false, filePath: file });
     dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [file] });
   }, backupFile);
-  await secret.locator('[name=password]').fill(password);
-  if (operation === 'backup-create') await secret.locator('[name=confirmation]').fill(password);
+  await secret.locator('[name=password]').fill(backupPassword);
+  if (operation === 'backup-create') await secret.locator('[name=confirmation]').fill(backupPassword);
   const submission = secret.locator('[type=submit]').click({ noWaitAfter: true });
   if (operation === 'backup-restore') {
     const review = page.locator('#details [data-action="restore-confirm"]');
@@ -120,6 +129,8 @@ async function fileDialog(operation) {
   }
   await page.locator('#details').waitFor({ state: 'hidden' });
   await submission;
+  if (operation === 'backup-create') mark('An eight-character backup phrase created and verified the encrypted portable copy.');
+  if (operation === 'backup-restore') mark('The eight-character backup phrase restored into the fresh isolated profile.');
 }
 async function close() {
   await page.locator('[data-action=lock]').click();
